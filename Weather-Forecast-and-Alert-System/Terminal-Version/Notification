@@ -1,0 +1,76 @@
+import javax.swing.JOptionPane;
+import java.awt.AWTException;
+import java.awt.Image;
+import java.awt.SystemTray;
+import java.awt.Toolkit;
+import java.awt.TrayIcon;
+import java.util.List;
+
+/**
+ * NotificationService
+ * Shows weather alerts to the user.
+ * AlertEvaluator decides WHAT the alerts are; this class decides HOW to show them.
+ *
+ * Usage:
+ *   NotificationService.showPopup("Chattogram", alerts);     // GUI
+ *   NotificationService.showConsole("Chattogram", alerts);   // terminal version
+ *   NotificationService.showTray("Chattogram", alerts);      // system tray (desktop)
+ */
+public class NotificationService {
+
+    // ---------- Terminal version ----------
+    public static void showConsole(String city, List<String> alerts) {
+        if (alerts == null || alerts.isEmpty()) {
+            System.out.println("[" + city + "] No weather alerts. All clear.");
+            return;
+        }
+        System.out.println("=== WEATHER ALERTS for " + city + " ===");
+        for (int i = 0; i < alerts.size(); i++) {
+            System.out.println((i + 1) + ". " + alerts.get(i));
+        }
+        System.out.println("==============================");
+    }
+
+    // ---------- GUI popup (Swing) ----------
+    public static void showPopup(String city, List<String> alerts) {
+        if (alerts == null || alerts.isEmpty()) {
+            JOptionPane.showMessageDialog(null,
+                    "No weather alerts for " + city + ".",
+                    "Weather Alert", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String a : alerts) {
+            sb.append("• ").append(a).append("\n");
+        }
+        JOptionPane.showMessageDialog(null, sb.toString(),
+                "Weather Alert - " + city, JOptionPane.WARNING_MESSAGE);
+    }
+
+    // ---------- System tray notification (desktop) ----------
+    public static void showTray(String city, List<String> alerts) {
+        if (alerts == null || alerts.isEmpty()) {
+            return;
+        }
+        if (!SystemTray.isSupported()) {
+            // Fall back to popup if the system tray is not available
+            showPopup(city, alerts);
+            return;
+        }
+        try {
+            SystemTray tray = SystemTray.getSystemTray();
+            Image image = Toolkit.getDefaultToolkit().createImage(new byte[0]);
+            TrayIcon icon = new TrayIcon(image, "Weather Alert");
+            icon.setImageAutoSize(true);
+            tray.add(icon);
+            icon.displayMessage("Weather Alert - " + city,
+                    String.join("\n", alerts), TrayIcon.MessageType.WARNING);
+        } catch (AWTException e) {
+            showPopup(city, alerts);
+        }
+    }
+    public static void main(String[] args) {
+    List<String> test = List.of("Heat wave expected starting Tomorrow", "Storm warning on Friday");
+    showPopup("Chattogram", test);
+}
+}
