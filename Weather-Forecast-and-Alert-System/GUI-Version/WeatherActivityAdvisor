@@ -1,0 +1,518 @@
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JProgressBar;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.border.EmptyBorder;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.GridLayout;
+import java.awt.Insets;
+
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class WeatherAdvisorGUI extends JFrame {
+
+    private static final String GEO_API_URL =
+            "https://geocoding-api.open-meteo.com/v1/search";
+
+    private static final String WEATHER_API_URL =
+            "https://api.open-meteo.com/v1/forecast";
+
+    private final JTextField cityField;
+    private final JButton weatherButton;
+    private final JTextArea resultArea;
+    private final JLabel statusLabel;
+    private final JProgressBar progressBar;
+
+    private final JFrame parent;
+
+    public WeatherAdvisorGUI() {
+        this(null);
+    }
+
+    public WeatherAdvisorGUI(JFrame parent) {
+
+        this.parent = parent;
+
+        setTitle("Weather Advisor");
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        setSize(720, 680);
+        setMinimumSize(new Dimension(520, 480));
+        setLocationRelativeTo(null);
+
+        JPanel mainPanel = new JPanel(new BorderLayout(15, 15));
+        mainPanel.setBorder(new EmptyBorder(20, 20, 20, 20));
+        mainPanel.setBackground(new Color(240, 245, 250));
+
+        JLabel titleLabel = new JLabel(
+                "Weather Advisor",
+                SwingConstants.CENTER
+        );
+
+        titleLabel.setFont(new Font("SansSerif", Font.BOLD, 28));
+        titleLabel.setForeground(new Color(25, 75, 130));
+
+        JLabel subtitleLabel = new JLabel(
+                "Today's forecast and practical weather advice",
+                SwingConstants.CENTER
+        );
+
+        subtitleLabel.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        subtitleLabel.setForeground(new Color(90, 100, 110));
+
+        JPanel headingPanel = new JPanel(new GridLayout(2, 1, 0, 5));
+        headingPanel.setOpaque(false);
+        headingPanel.add(titleLabel);
+        headingPanel.add(subtitleLabel);
+
+        cityField = new JTextField();
+        cityField.setFont(new Font("SansSerif", Font.PLAIN, 16));
+        cityField.setToolTipText(
+                "Enter a city name, for example: Dhaka"
+        );
+
+        weatherButton = new JButton("Get Weather");
+        weatherButton.setFont(new Font("SansSerif", Font.BOLD, 14));
+        weatherButton.setBackground(new Color(25, 100, 170));
+        weatherButton.setForeground(Color.WHITE);
+        weatherButton.setFocusPainted(false);
+        weatherButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+
+        JPanel inputPanel = new JPanel(new BorderLayout(10, 0));
+        inputPanel.setOpaque(false);
+        inputPanel.add(new JLabel("City:"), BorderLayout.WEST);
+        inputPanel.add(cityField, BorderLayout.CENTER);
+        inputPanel.add(weatherButton, BorderLayout.EAST);
+
+        JPanel topPanel = new JPanel(new BorderLayout(0, 18));
+        topPanel.setOpaque(false);
+        topPanel.add(headingPanel, BorderLayout.NORTH);
+        topPanel.add(inputPanel, BorderLayout.SOUTH);
+
+        resultArea = new JTextArea();
+        resultArea.setEditable(false);
+        resultArea.setLineWrap(true);
+        resultArea.setWrapStyleWord(true);
+        resultArea.setFont(new Font("SansSerif", Font.PLAIN, 15));
+        resultArea.setMargin(new Insets(15, 15, 15, 15));
+
+        resultArea.setText(
+                "Welcome to Weather Advisor!\n\n"
+                + "Enter a city name and click Get Weather.\n"
+                + "You can also press Enter in the city field."
+        );
+
+        JScrollPane scrollPane = new JScrollPane(resultArea);
+        scrollPane.setBorder(
+                BorderFactory.createLineBorder(
+                        new Color(200, 210, 220)
+                )
+        );
+
+        statusLabel = new JLabel("Enter a city to begin.");
+        statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
+
+        progressBar = new JProgressBar();
+        progressBar.setIndeterminate(true);
+        progressBar.setVisible(false);
+        progressBar.setPreferredSize(new Dimension(130, 18));
+
+        // Status and loading bar
+        JPanel statusPanel = new JPanel(new BorderLayout(10, 0));
+        statusPanel.setOpaque(false);
+        statusPanel.add(statusLabel, BorderLayout.CENTER);
+        statusPanel.add(progressBar, BorderLayout.EAST);
+
+        // Back button
+        JButton backButton = new JButton("Back to Dashboard");
+        backButton.setFont(new Font("SansSerif", Font.BOLD, 13));
+        backButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+
+        JPanel bottomPanel = new JPanel(new BorderLayout(10, 10));
+        bottomPanel.setOpaque(false);
+        bottomPanel.add(statusPanel, BorderLayout.CENTER);
+        bottomPanel.add(backButton, BorderLayout.SOUTH);
+
+        mainPanel.add(topPanel, BorderLayout.NORTH);
+        mainPanel.add(scrollPane, BorderLayout.CENTER);
+        mainPanel.add(bottomPanel, BorderLayout.SOUTH);
+
+        setContentPane(mainPanel);
+
+        // Back button action
+        backButton.addActionListener(event -> dispose());
+
+        // Show dashboard when this window closes
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent event) {
+                if (WeatherAdvisorGUI.this.parent != null) {
+                    WeatherAdvisorGUI.this.parent.setVisible(true);
+                }
+            }
+        });
+
+        weatherButton.addActionListener(event -> loadWeather());
+        cityField.addActionListener(event -> loadWeather());
+
+        getRootPane().setDefaultButton(weatherButton);
+    }
+
+    private void loadWeather() {
+
+        final String city = cityField.getText().trim();
+
+        if (city.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Please enter a city name.",
+                    "City Required",
+                    JOptionPane.WARNING_MESSAGE
+            );
+
+            cityField.requestFocusInWindow();
+            return;
+        }
+
+        setBusy(true);
+
+        statusLabel.setText("Fetching weather for " + city + "...");
+        resultArea.setText(
+                "Loading today's forecast for " + city + "..."
+        );
+
+        SwingWorker<String, Void> worker =
+                new SwingWorker<String, Void>() {
+
+            @Override
+            protected String doInBackground() throws Exception {
+                return getAdvice(city);
+            }
+
+            @Override
+            protected void done() {
+
+                try {
+                    String advice = get();
+
+                    resultArea.setText(advice);
+                    resultArea.setCaretPosition(0);
+
+                    statusLabel.setText(
+                            "Weather loaded for " + city + "."
+                    );
+
+                } catch (InterruptedException exception) {
+
+                    Thread.currentThread().interrupt();
+                    showError(
+                            "The weather request was interrupted."
+                    );
+
+                } catch (ExecutionException exception) {
+
+                    Throwable cause = exception.getCause();
+
+                    if (cause instanceof IOException) {
+
+                        showError(
+                                "Network/API error:\n"
+                                + cause.getMessage()
+                        );
+
+                    } else if (cause instanceof IllegalArgumentException) {
+
+                        showError(
+                                "Weather data error:\n"
+                                + cause.getMessage()
+                        );
+
+                    } else {
+
+                        showError(
+                                "Unable to load weather:\n"
+                                + (cause == null
+                                ? exception.getMessage()
+                                : cause.getMessage())
+                        );
+                    }
+
+                } finally {
+                    setBusy(false);
+                }
+            }
+        };
+
+        worker.execute();
+    }
+
+    private void setBusy(boolean busy) {
+
+        weatherButton.setEnabled(!busy);
+        cityField.setEnabled(!busy);
+        progressBar.setVisible(busy);
+
+        if (busy) {
+            progressBar.setIndeterminate(true);
+        }
+    }
+
+    private void showError(String message) {
+
+        resultArea.setText(message);
+        statusLabel.setText("Unable to load weather.");
+    }
+
+    public static String getAdvice(String city) throws IOException {
+
+        if (city == null || city.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Please enter a city name."
+            );
+        }
+
+        String encodedCity = URLEncoder.encode(
+                city.trim(),
+                StandardCharsets.UTF_8
+        );
+
+        String geoUrl = GEO_API_URL
+                + "?name=" + encodedCity
+                + "&count=1"
+                + "&language=en"
+                + "&format=json";
+
+        String geoJson = download(geoUrl);
+
+        boolean cityFound = Pattern
+                .compile("\"results\"\\s*:\\s*\\[\\s*\\{")
+                .matcher(geoJson)
+                .find();
+
+        if (!cityFound) {
+            throw new IllegalArgumentException(
+                    "City not found. Check its spelling and try again."
+            );
+        }
+
+        double latitude = readNumber(geoJson, "latitude");
+        double longitude = readNumber(geoJson, "longitude");
+
+        String weatherUrl = WEATHER_API_URL
+                + "?latitude=" + latitude
+                + "&longitude=" + longitude
+                + "&daily=temperature_2m_max,"
+                + "temperature_2m_min,"
+                + "precipitation_probability_max"
+                + "&temperature_unit=celsius"
+                + "&forecast_days=1"
+                + "&timezone=auto";
+
+        String weatherJson = download(weatherUrl);
+
+        double maxTemp = readFirstArrayNumber(
+                weatherJson, "temperature_2m_max"
+        );
+
+        double minTemp = readFirstArrayNumber(
+                weatherJson, "temperature_2m_min"
+        );
+
+        double rainProbability = readFirstArrayNumber(
+                weatherJson, "precipitation_probability_max"
+        );
+
+        StringBuilder advice = new StringBuilder();
+
+        advice.append("WEATHER ADVISOR\n");
+        advice.append("================================\n\n");
+
+        advice.append("City searched: ")
+                .append(city.trim())
+                .append("\n");
+
+        advice.append("Forecast: Today\n\n");
+
+        advice.append(String.format(
+                Locale.ENGLISH,
+                "Maximum temperature: %.1f °C%n"
+                + "Minimum temperature: %.1f °C%n"
+                + "Maximum precipitation probability: %.0f%%%n",
+                maxTemp,
+                minTemp,
+                rainProbability
+        ));
+
+        advice.append("\nRECOMMENDED ACTIONS\n");
+
+        boolean adviceAvailable = false;
+
+        if (maxTemp >= 35) {
+
+            advice.append("\nHigh Temperature Advice:\n");
+            advice.append("- Avoid peak afternoon heat.\n");
+            advice.append("- Wear light, breathable clothes.\n");
+            advice.append("- Stay hydrated.\n");
+            advice.append("- Limit prolonged sun exposure.\n");
+
+            adviceAvailable = true;
+
+        } else if (maxTemp >= 30) {
+
+            advice.append("\nHot Weather Advice:\n");
+            advice.append("- Wear light, comfortable clothes.\n");
+            advice.append("- Stay hydrated.\n");
+            advice.append("- Take breaks during outdoor activities.\n");
+
+            adviceAvailable = true;
+        }
+
+        if (minTemp <= 12) {
+
+            advice.append("\nCold Weather Advice:\n");
+            advice.append("- Wear warm clothes.\n");
+            advice.append("- Carry a jacket or sweater.\n");
+            advice.append("- Protect yourself from cold winds.\n");
+
+            adviceAvailable = true;
+        }
+
+        if (rainProbability >= 50) {
+
+            advice.append("\nRain / Precipitation Advice:\n");
+            advice.append("- Carry an umbrella or raincoat.\n");
+            advice.append("- Wear suitable waterproof footwear.\n");
+            advice.append("- Protect electronic devices from moisture.\n");
+
+            adviceAvailable = true;
+        }
+
+        if (!adviceAvailable) {
+            advice.append(
+                    "\n- No advice thresholds were triggered.\n"
+            );
+        }
+
+        advice.append(
+                "\nThese suggestions are not official weather alerts."
+        );
+
+        return advice.toString();
+    }
+
+    private static String download(String address) throws IOException {
+
+        HttpURLConnection connection =
+                (HttpURLConnection) new URL(address).openConnection();
+
+        try {
+
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setRequestProperty(
+                    "Accept", "application/json"
+            );
+
+            int status = connection.getResponseCode();
+
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw new IOException(
+                        "Weather service returned HTTP " + status
+                );
+            }
+
+            StringBuilder response = new StringBuilder();
+
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(
+                            connection.getInputStream(),
+                            StandardCharsets.UTF_8
+                    )
+            )) {
+
+                String line;
+
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
+            }
+
+            return response.toString();
+
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static double readNumber(String json, String key) {
+
+        String expression = "\""
+                + Pattern.quote(key)
+                + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?"
+                + "(?:[eE][+-]?\\d+)?)";
+
+        Matcher matcher = Pattern.compile(expression).matcher(json);
+
+        if (matcher.find()) {
+            return Double.parseDouble(matcher.group(1));
+        }
+
+        throw new IllegalArgumentException(
+                "Could not find the value for: " + key
+        );
+    }
+
+    private static double readFirstArrayNumber(
+            String json, String key) {
+
+        String expression = "\""
+                + Pattern.quote(key)
+                + "\"\\s*:\\s*\\[\\s*(-?\\d+(?:\\.\\d+)?"
+                + "(?:[eE][+-]?\\d+)?)";
+
+        Matcher matcher = Pattern.compile(expression).matcher(json);
+
+        if (matcher.find()) {
+            return Double.parseDouble(matcher.group(1));
+        }
+
+        throw new IllegalArgumentException(
+                "Could not find forecast data for: " + key
+        );
+    }
+
+    public static void main(String[] args) {
+
+        SwingUtilities.invokeLater(() -> {
+            WeatherAdvisorGUI app = new WeatherAdvisorGUI();
+            app.setVisible(true);
+        });
+    }
+}
