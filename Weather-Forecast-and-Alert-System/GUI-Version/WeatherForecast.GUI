@@ -1,0 +1,423 @@
+import javax.swing.*;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class WeatherForecast {
+
+    public static class DayForecast {
+        public String date;
+        public String condition;
+        public double maxTemp;
+        public double minTemp;
+        public double rainChance;
+    }
+
+    public static class ForecastResult {
+        public String location;
+        public List<DayForecast> days = new ArrayList<>();
+    }
+
+    private static final HttpClient CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
+
+    private static final DateTimeFormatter DATE_FORMAT =
+            DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH);
+
+    private static String download(String url)
+            throws IOException, InterruptedException {
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .GET()
+                .build();
+
+        HttpResponse<String> response = CLIENT.send(
+                request,
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+        );
+
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException(
+                    "Weather service returned HTTP " + response.statusCode()
+            );
+        }
+
+        return response.body();
+    }
+
+    private static String first(String text, String key) {
+        Pattern pattern = Pattern.compile(
+                "\"" + Pattern.quote(key)
+                        + "\"\\s*:\\s*(?:\"([^\"]*)\"|([^,}\\]\\s]+))"
+        );
+
+        Matcher matcher = pattern.matcher(text);
+
+        if (!matcher.find()) {
+            return "";
+        }
+
+        return matcher.group(1) != null
+                ? matcher.group(1)
+                : matcher.group(2);
+    }
+
+    private static String[] array(String text, String key) {
+        Pattern pattern = Pattern.compile(
+                "\"" + Pattern.quote(key)
+                        + "\"\\s*:\\s*\\[([^\\]]*)\\]",
+                Pattern.DOTALL
+        );
+
+        Matcher matcher = pattern.matcher(text);
+
+        if (!matcher.find() || matcher.group(1).trim().isEmpty()) {
+            return new String[0];
+        }
+
+        return matcher.group(1)
+                .replace("\"", "")
+                .trim()
+                .split("\\s*,\\s*");
+    }
+
+    private static double num(String[] values, int index) {
+        if (index < 0 || index >= values.length) {
+            return Double.NaN;
+        }
+
+        try {
+            double value = Double.parseDouble(values[index].trim());
+            return Double.isFinite(value) ? value : Double.NaN;
+        } catch (NumberFormatException e) {
+            return Double.NaN;
+        }
+    }
+
+    private static String describe(int code) {
+        switch (code) {
+            case 0:
+                return "Clear sky";
+            case 1:
+                return "Mainly clear";
+            case 2:
+                return "Partly cloudy";
+            case 3:
+                return "Overcast";
+            case 45:
+            case 48:
+                return "Fog";
+            case 51:
+                return "Light drizzle";
+            case 53:
+                return "Moderate drizzle";
+            case 55:
+                return "Heavy drizzle";
+            case 56:
+            case 57:
+                return "Freezing drizzle";
+            case 61:
+                return "Light rain";
+            case 63:
+                return "Moderate rain";
+            case 65:
+                return "Heavy rain";
+            case 66:
+            case 67:
+                return "Freezing rain";
+            case 71:
+                return "Light snowfall";
+            case 73:
+                return "Moderate snowfall";
+            case 75:
+                return "Heavy snowfall";
+            case 77:
+                return "Snow grains";
+            case 80:
+                return "Light rain showers";
+            case 81:
+                return "Moderate rain showers";
+            case 82:
+                return "Heavy rain showers";
+            case 85:
+            case 86:
+                return "Snow showers";
+            case 95:
+                return "Thunderstorm";
+            case 96:
+            case 99:
+                return "Thunderstorm with hail";
+            default:
+                return "Unknown";
+        }
+    }
+
+    private static String formatValue(double value, boolean percentage) {
+        if (Double.isNaN(value)) {
+            return "N/A";
+        }
+
+        return percentage
+                ? String.format(Locale.US, "%.0f %%", value)
+                : String.format(Locale.US, "%.1f", value);
+    }
+
+    public static ForecastResult fetch(String city)
+            throws IOException, InterruptedException {
+
+        String encodedCity = URLEncoder.encode(
+                city, StandardCharsets.UTF_8
+        );
+
+        String geo = download(
+                "https://geocoding-api.open-meteo.com/v1/search"
+                        + "?count=1&language=en&format=json&name="
+                        + encodedCity
+        );
+
+        String latitude = first(geo, "latitude");
+        String longitude = first(geo, "longitude");
+
+        if (latitude.isEmpty() || longitude.isEmpty()) {
+            throw new IllegalArgumentException("City not found: " + city);
+        }
+
+        ForecastResult result = new ForecastResult();
+
+        String name = first(geo, "name");
+        String country = first(geo, "country");
+
+        result.location = (name.isEmpty() ? city : name)
+                + (country.isEmpty() ? "" : ", " + country);
+
+        String json = download(
+                "https://api.open-meteo.com/v1/forecast"
+                        + "?latitude=" + latitude
+                        + "&longitude=" + longitude
+                        + "&daily=weather_code,temperature_2m_max,"
+                        + "temperature_2m_min,precipitation_probability_max"
+                        + "&temperature_unit=celsius"
+                        + "&timezone=auto"
+                        + "&forecast_days=7"
+        );
+
+        String[] dates = array(json, "time");
+        String[] codes = array(json, "weather_code");
+        String[] max = array(json, "temperature_2m_max");
+        String[] min = array(json, "temperature_2m_min");
+        String[] rain = array(json, "precipitation_probability_max");
+
+        if (dates.length == 0) {
+            throw new IOException(
+                    "Forecast data is not available for this city."
+            );
+        }
+
+        for (int i = 0; i < dates.length; i++) {
+            DayForecast day = new DayForecast();
+
+            day.date = i == 0
+                    ? "Today"
+                    : LocalDate.parse(dates[i].trim()).format(DATE_FORMAT);
+
+            double code = num(codes, i);
+            day.condition = describe(Double.isNaN(code) ? -1 : (int) code);
+            day.maxTemp = num(max, i);
+            day.minTemp = num(min, i);
+            day.rainChance = num(rain, i);
+
+            result.days.add(day);
+        }
+
+        return result;
+    }
+
+    // Opens Weather Forecast from the dashboard
+    public static void showWindow(String initialCity, JFrame parent) {
+
+        JFrame frame = new JFrame("Weather Forecast");
+
+        frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        frame.setSize(720, 460);
+        frame.setMinimumSize(new Dimension(600, 400));
+        frame.setLocationRelativeTo(null);
+
+        JTextField cityField = new JTextField(initialCity, 20);
+        JButton searchBtn = new JButton("Search");
+
+        JPanel top = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 10));
+        top.add(new JLabel("City:"));
+        top.add(cityField);
+        top.add(searchBtn);
+
+        DefaultTableModel model = new DefaultTableModel(
+                new String[]{
+                        "Date",
+                        "Condition",
+                        "Max (°C)",
+                        "Min (°C)",
+                        "Rain chance"
+                },
+                0
+        ) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+
+        JTable table = new JTable(model);
+        table.setRowHeight(30);
+        table.setFillsViewportHeight(true);
+        table.getTableHeader().setReorderingAllowed(false);
+        table.getColumnModel().getColumn(1).setPreferredWidth(190);
+
+        DefaultTableCellRenderer center = new DefaultTableCellRenderer();
+        center.setHorizontalAlignment(SwingConstants.CENTER);
+        table.setDefaultRenderer(Object.class, center);
+
+        JLabel status = new JLabel(" ", SwingConstants.CENTER);
+        status.setBorder(BorderFactory.createEmptyBorder(8, 5, 5, 5));
+
+        // Back button
+        JButton backButton = new JButton("Back to Dashboard");
+
+        JPanel bottom = new JPanel(new BorderLayout(5, 5));
+        bottom.setBorder(BorderFactory.createEmptyBorder(5, 10, 10, 10));
+
+        bottom.add(status, BorderLayout.CENTER);
+        bottom.add(backButton, BorderLayout.SOUTH);
+
+        frame.add(top, BorderLayout.NORTH);
+        frame.add(new JScrollPane(table), BorderLayout.CENTER);
+        frame.add(bottom, BorderLayout.SOUTH);
+
+        // Return to dashboard when Back is clicked
+        backButton.addActionListener(e -> frame.dispose());
+
+        // Also return to dashboard when X is clicked
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                if (parent != null) {
+                    parent.setVisible(true);
+                }
+            }
+        });
+
+        Runnable search = () -> {
+
+            if (!searchBtn.isEnabled()) {
+                return;
+            }
+
+            String city = cityField.getText().trim();
+
+            if (city.isEmpty()) {
+                status.setText("Please enter a city name.");
+                cityField.requestFocusInWindow();
+                return;
+            }
+
+            status.setText("Loading...");
+            searchBtn.setEnabled(false);
+            cityField.setEnabled(false);
+
+            new SwingWorker<ForecastResult, Void>() {
+
+                @Override
+                protected ForecastResult doInBackground() throws Exception {
+                    return fetch(city);
+                }
+
+                @Override
+                protected void done() {
+
+                    try {
+                        ForecastResult result = get();
+
+                        model.setRowCount(0);
+
+                        for (DayForecast day : result.days) {
+                            model.addRow(new Object[]{
+                                    day.date,
+                                    day.condition,
+                                    formatValue(day.maxTemp, false),
+                                    formatValue(day.minTemp, false),
+                                    formatValue(day.rainChance, true)
+                            });
+                        }
+
+                        status.setText(
+                                result.location + " - "
+                                        + result.days.size() + "-day forecast"
+                        );
+
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        status.setText("Search interrupted.");
+
+                    } catch (ExecutionException e) {
+                        Throwable cause = e.getCause();
+
+                        String message = cause == null
+                                ? "Unable to load weather data."
+                                : cause.getMessage();
+
+                        status.setText(
+                                message == null || message.isEmpty()
+                                        ? "Unable to load weather data."
+                                        : message
+                        );
+
+                    } finally {
+                        searchBtn.setEnabled(true);
+                        cityField.setEnabled(true);
+                        cityField.requestFocusInWindow();
+                    }
+                }
+            }.execute();
+        };
+
+        searchBtn.addActionListener(e -> search.run());
+        frame.getRootPane().setDefaultButton(searchBtn);
+
+        if (parent != null) {
+            parent.setVisible(false);
+        }
+
+        frame.setVisible(true);
+        search.run();
+    }
+
+    // Allows WeatherForecast to run independently for testing
+    public static void showWindow(String initialCity) {
+        showWindow(initialCity, null);
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> showWindow("Chittagong"));
+    }
+}
