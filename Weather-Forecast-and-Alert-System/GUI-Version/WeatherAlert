@@ -1,0 +1,395 @@
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.Cursor;
+
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.swing.*;
+
+public class WeatherAlertGUI extends JFrame {
+
+    private static final HttpClient CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15)).build();
+
+    private final JTextField cityField = new JTextField(20);
+    private final JButton checkButton = new JButton("Check Alerts");
+    private final JButton clearButton = new JButton("Clear");
+    private final JTextArea resultArea = new JTextArea();
+
+    private final JFrame parent;
+
+    public WeatherAlertGUI() {
+        this(null);
+    }
+
+    public WeatherAlertGUI(JFrame parent) {
+
+        this.parent = parent;
+
+        setTitle("Extreme Weather Alert System");
+        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        setSize(700, 550);
+        setLocationRelativeTo(null);
+        setLayout(new BorderLayout(10, 10));
+
+        JPanel inputPanel = new JPanel(new GridBagLayout());
+        inputPanel.setBorder(
+                BorderFactory.createEmptyBorder(15, 15, 5, 15)
+        );
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(5, 5, 5, 5);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        gbc.gridx = 0;
+        gbc.gridy = 0;
+        inputPanel.add(new JLabel("City name:"), gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 1.0;
+        inputPanel.add(cityField, gbc);
+
+        gbc.gridx = 2;
+        gbc.weightx = 0.0;
+        inputPanel.add(checkButton, gbc);
+
+        gbc.gridx = 3;
+        inputPanel.add(clearButton, gbc);
+
+        resultArea.setEditable(false);
+        resultArea.setLineWrap(true);
+        resultArea.setWrapStyleWord(true);
+        resultArea.setFont(
+                new Font(Font.MONOSPACED, Font.PLAIN, 14)
+        );
+
+        resultArea.setBorder(
+                BorderFactory.createEmptyBorder(10, 10, 10, 10)
+        );
+
+        JScrollPane scrollPane = new JScrollPane(resultArea);
+        scrollPane.setBorder(
+                BorderFactory.createTitledBorder("Weather Alerts")
+        );
+
+        scrollPane.setPreferredSize(new Dimension(650, 350));
+
+        // Back button
+        JButton backButton = new JButton("Back to Dashboard");
+        backButton.setFont(new Font("SansSerif", Font.BOLD, 13));
+        backButton.setCursor(
+                new Cursor(Cursor.HAND_CURSOR)
+        );
+
+        JPanel bottomPanel = new JPanel();
+        bottomPanel.add(backButton);
+
+        add(inputPanel, BorderLayout.NORTH);
+        add(scrollPane, BorderLayout.CENTER);
+        add(bottomPanel, BorderLayout.SOUTH);
+
+        // Back button action
+        backButton.addActionListener(e -> dispose());
+
+        // Show dashboard when alert window closes
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                if (WeatherAlertGUI.this.parent != null) {
+                    WeatherAlertGUI.this.parent.setVisible(true);
+                }
+            }
+        });
+
+        checkButton.addActionListener(e -> checkWeather());
+
+        clearButton.addActionListener(e -> {
+            cityField.setText("");
+            resultArea.setText("");
+        });
+
+        cityField.addActionListener(e -> checkWeather());
+    }
+
+    private void checkWeather() {
+
+        String city = cityField.getText().trim();
+
+        if (city.isEmpty()) {
+            showMessage("Please enter a city name.", Color.RED);
+            return;
+        }
+
+        checkButton.setEnabled(false);
+        cityField.setEnabled(false);
+
+        showMessage(
+                "Checking alerts for " + city + "...\nPlease wait.",
+                Color.DARK_GRAY
+        );
+
+        new AlertWorker(city).execute();
+    }
+
+    private void showMessage(String message, Color color) {
+
+        resultArea.setForeground(color);
+        resultArea.setText(message);
+        resultArea.setCaretPosition(0);
+    }
+
+    private class AlertWorker extends SwingWorker<String, Void> {
+
+        private final String city;
+
+        AlertWorker(String city) {
+            this.city = city;
+        }
+
+        @Override
+        protected String doInBackground() {
+            return checkAlerts(city);
+        }
+
+        @Override
+        protected void done() {
+
+            checkButton.setEnabled(true);
+            cityField.setEnabled(true);
+
+            try {
+
+                String result = get();
+
+                boolean hasAlert =
+                        result.contains("WARNING")
+                        || result.contains("ALERT");
+
+                showMessage(
+                        result,
+                        hasAlert
+                        ? new Color(180, 0, 0)
+                        : new Color(0, 100, 0)
+                );
+
+                if (hasAlert) {
+
+                    List<String> items = new ArrayList<>();
+
+                    for (String line : result.split("\\R")) {
+                        if (line.startsWith("• ")) {
+                            items.add(line.substring(2));
+                        }
+                    }
+
+                    NotificationService.showPopup(city, items);
+                }
+
+            } catch (Exception ex) {
+
+                showMessage(
+                        "Unexpected error: " + ex.getMessage(),
+                        Color.RED
+                );
+            }
+        }
+    }
+
+    public static String checkAlerts(String city) {
+
+        LinkedHashSet<String> alerts = new LinkedHashSet<>();
+
+        try {
+
+            String encodedCity = URLEncoder.encode(
+                    city,
+                    StandardCharsets.UTF_8
+            );
+
+            String location = download(
+                    "https://geocoding-api.open-meteo.com/v1/search?name="
+                    + encodedCity + "&count=1"
+            );
+
+            double lat = getNumber(location, "latitude");
+            double lon = getNumber(location, "longitude");
+
+            if (lat == -999 || lon == -999) {
+                return "City not found. Please check the spelling.";
+            }
+
+            String forecast = download(
+                    "https://api.open-meteo.com/v1/forecast"
+                    + "?latitude=" + lat
+                    + "&longitude=" + lon
+                    + "&daily=temperature_2m_max,temperature_2m_min,"
+                    + "wind_gusts_10m_max,weather_code"
+                    + "&forecast_days=7&timezone=auto"
+            );
+
+            List<Double> maxTemps =
+                    getList(forecast, "temperature_2m_max");
+
+            List<Double> minTemps =
+                    getList(forecast, "temperature_2m_min");
+
+            List<Double> windGusts =
+                    getList(forecast, "wind_gusts_10m_max");
+
+            List<Double> weatherCodes =
+                    getList(forecast, "weather_code");
+
+            for (int i = 0; i + 2 < maxTemps.size(); i++) {
+
+                if (maxTemps.get(i) >= 40
+                        && maxTemps.get(i + 1) >= 40
+                        && maxTemps.get(i + 2) >= 40) {
+
+                    alerts.add("HEATWAVE WARNING");
+                    break;
+                }
+            }
+
+            for (double temp : minTemps) {
+
+                if (temp <= 0) {
+                    alerts.add("EXTREME COLD WARNING");
+                    break;
+                }
+            }
+
+            int stormDays = Math.min(
+                    weatherCodes.size(),
+                    windGusts.size()
+            );
+
+            for (int i = 0; i < stormDays; i++) {
+
+                if (weatherCodes.get(i) >= 95
+                        || windGusts.get(i) >= 100) {
+
+                    alerts.add("SEVERE STORM WARNING");
+                    break;
+                }
+            }
+
+            String gdacs = download(
+                    "https://www.gdacs.org/xml/rss.xml"
+            ).toLowerCase();
+
+            String cityLower = city.toLowerCase();
+
+            String[] hazards = {
+                "cyclone",
+                "tropical storm",
+                "tsunami"
+            };
+
+            for (String hazard : hazards) {
+
+                if (gdacs.contains(cityLower)
+                        && gdacs.contains(hazard)) {
+
+                    alerts.add(hazard.toUpperCase() + " ALERT");
+                }
+            }
+
+            if (alerts.isEmpty()) {
+                return "No extreme weather alerts found for "
+                        + city + ".";
+            }
+
+            StringBuilder output = new StringBuilder(
+                    "Alerts for "
+            ).append(city).append(":\n\n");
+
+            for (String item : alerts) {
+                output.append("• ").append(item).append("\n");
+            }
+
+            return output.toString();
+
+        } catch (Exception ex) {
+
+            return "Unable to retrieve extreme weather alerts: "
+                    + ex.getMessage();
+        }
+    }
+
+    static String download(String url) throws Exception {
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofSeconds(15))
+                .GET()
+                .build();
+
+        HttpResponse<String> response = CLIENT.send(
+                request,
+                HttpResponse.BodyHandlers.ofString()
+        );
+
+        if (response.statusCode() != 200) {
+            throw new Exception(
+                    "API request failed. HTTP "
+                    + response.statusCode()
+            );
+        }
+
+        return response.body();
+    }
+
+    static double getNumber(String json, String key) {
+
+        Matcher m = Pattern.compile(
+                "\"" + Pattern.quote(key)
+                + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)"
+        ).matcher(json);
+
+        return m.find()
+                ? Double.parseDouble(m.group(1))
+                : -999;
+    }
+
+    static List<Double> getList(String json, String key) {
+
+        List<Double> values = new ArrayList<>();
+
+        Matcher a = Pattern.compile(
+                "\"" + Pattern.quote(key)
+                + "\"\\s*:\\s*\\[([^\\]]*)\\]"
+        ).matcher(json);
+
+        if (a.find()) {
+
+            Matcher n = Pattern.compile(
+                    "-?\\d+(?:\\.\\d+)?"
+            ).matcher(a.group(1));
+
+            while (n.find()) {
+                values.add(Double.parseDouble(n.group()));
+            }
+        }
+
+        return values;
+    }
+}
